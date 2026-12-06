@@ -1,0 +1,85 @@
+@import "tailwindcss";
+
+:root {
+  --background: #070b14;
+  --foreground: #f1f5f9;
+  --surface: #0d1424;
+  --surface-elevated: #141e33;
+  --border-subtle: rgba(148, 163, 184, 0.14);
+  --accent-gold: #f59e0b;
+  --accent-orange: #f97316;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-jakarta);
+  --font-display: var(--font-space);
+  --font-mono: var(--font-mono);
+}
+
+html {
+  color-scheme: dark;
+  scroll-behavior: smooth;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-jakarta), system-ui, sans-serif;
+}
+
+.stadium-bg {
+  background:
+    radial-gradient(ellipse 80% 50% at 50% -10%, rgba(245, 158, 11, 0.16), transparent 65%),
+    radial-gradient(ellipse 60% 45% at 85% 15%, rgba(249, 115, 22, 0.10), transparent 60%),
+    radial-gradient(ellipse 70% 50% at 15% 20%, rgba(56, 189, 248, 0.08), transparent 60%),
+    linear-gradient(180deg, #070b14 0%, #0b1120 55%, #070b14 100%);
+}
+
+@keyframes gavelPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.84) translateY(8px);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.03) translateY(0);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.animate-gavel-pop {
+  animation: gavelPop 0.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #090e1a;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.28);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(245, 158, 11, 0.5);
+}
+
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+}
