@@ -62,6 +62,9 @@ export async function GET(request: Request) {
   if (envSite) {
     shareBaseUrl = envSite;
     mode = 'cloud';
+  } else if (!isLocalHostHeader) {
+    shareBaseUrl = `${proto}://${hostHeader}`;
+    mode = 'cloud';
   } else if (vercelSite) {
     shareBaseUrl = vercelSite;
     mode = 'cloud';

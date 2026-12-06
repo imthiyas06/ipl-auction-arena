@@ -1,7 +1,13 @@
 import crypto from 'node:crypto';
 import { cookies } from 'next/headers';
 import { createServerClient } from '@supabase/ssr';
-import { getAuthSessionSecret, isSupabaseConfigured } from './env';
+import {
+  getAuthSessionSecret,
+  getStorageMode,
+  getSupabasePublishableKey,
+  getSupabaseUrl,
+  isSupabaseConfigured,
+} from './env';
 import type { UserSession } from './types';
 
 export const SESSION_COOKIE_NAME = 'ipl_arena_session';
@@ -38,13 +44,17 @@ export function decodeSessionToken(token: string | undefined | null): UserSessio
 }
 
 export async function getCurrentUser(): Promise<UserSession | null> {
+  if (getStorageMode() === 'unconfigured') {
+    return null;
+  }
+
   if (isSupabaseConfigured()) {
-    try {
-      const cookieStore = await cookies();
-      const supabase = createServerClient(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-        {
+    const supabaseUrl = getSupabaseUrl();
+    const supabaseKey = getSupabasePublishableKey();
+    if (supabaseUrl && supabaseKey) {
+      try {
+        const cookieStore = await cookies();
+        const supabase = createServerClient(supabaseUrl, supabaseKey, {
           cookies: {
             getAll() {
               return cookieStore.getAll();
@@ -59,25 +69,25 @@ export async function getCurrentUser(): Promise<UserSession | null> {
               }
             },
           },
+        });
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+        if (user) {
+          return {
+            id: user.id,
+            email: user.email || `${user.id}@iplarena.app`,
+            displayName:
+              (user.user_metadata?.display_name as string) ||
+              user.email?.split('@')[0] ||
+              'Player',
+            role: 'user',
+            authMode: 'supabase',
+          };
         }
-      );
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (user) {
-        return {
-          id: user.id,
-          email: user.email || `${user.id}@iplarena.app`,
-          displayName:
-            (user.user_metadata?.display_name as string) ||
-            user.email?.split('@')[0] ||
-            'Player',
-          role: 'user',
-          authMode: 'supabase',
-        };
+      } catch {
+        // Fall through to signed guest session cookie if present
       }
-    } catch {
-      // Fall through to local cookie if needed
     }
   }
 

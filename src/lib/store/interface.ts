@@ -70,6 +70,7 @@ export type HostActionType =
 
 export interface AuctionStore {
   // Auth (Local mode helpers; Supabase uses Supabase Auth)
+  syncUser(user: UserSession): Promise<void>;
   signInOrRegisterLocal(params: {
     email: string;
     password?: string;

@@ -14,7 +14,7 @@ export async function GET(
     const teamId = searchParams.get('teamId');
 
     const user = await getCurrentUser();
-    const store = getAuctionStore();
+    const store = await getAuctionStore();
     const snapshot = await store.getRoomSnapshot(code, user);
     if (!snapshot) {
       return NextResponse.json({ error: 'Room not found' }, { status: 404 });

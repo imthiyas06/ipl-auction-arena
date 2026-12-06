@@ -8,7 +8,7 @@ import type { PlayerCategory, PlayerRole } from '@/lib/types';
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
-    const store = getAuctionStore();
+    const store = await getAuctionStore();
     const result = await store.listPlayers({
       roomId: searchParams.get('roomId') || undefined,
       search: searchParams.get('search') || undefined,
@@ -44,7 +44,7 @@ export async function POST(request: Request) {
       rawData?: string;
     };
 
-    const store = getAuctionStore();
+    const store = await getAuctionStore();
     if (body.mode === 'import' && body.rawData) {
       const parsed = parsePlayersImportPayload(body.rawData, body.format || 'csv');
       if (parsed.length === 0) {

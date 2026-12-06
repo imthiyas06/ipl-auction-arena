@@ -23,7 +23,7 @@ export async function POST(
       return NextResponse.json({ error: 'Team ID is required' }, { status: 400 });
     }
 
-    const store = getAuctionStore();
+    const store = await getAuctionStore();
     const result = await store.placeBid({
       code,
       actor: user,

@@ -15,7 +15,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Auction name is required' }, { status: 400 });
     }
 
-    const store = getAuctionStore();
+    const store = await getAuctionStore();
     const snapshot = await store.createRoom(user, body);
     return NextResponse.json({ snapshot }, { status: 201 });
   } catch (err) {

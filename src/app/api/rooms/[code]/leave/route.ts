@@ -14,7 +14,7 @@ export async function POST(
     }
 
     const { code } = await context.params;
-    const store = getAuctionStore();
+    const store = await getAuctionStore();
     const res = await store.leaveRoom(code, user);
     publishRoomUpdate(code, res.closedRoom ? 'room_closed' : 'participant_left');
     return NextResponse.json({ ok: true, ...res });

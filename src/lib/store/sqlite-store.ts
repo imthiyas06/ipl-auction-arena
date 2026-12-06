@@ -193,6 +193,20 @@ function generateRoomCode(): string {
 }
 
 export class SqliteAuctionStore implements AuctionStore {
+  async syncUser(user: UserSession): Promise<void> {
+    const db = getSqliteDb();
+    db.prepare(
+      'INSERT OR IGNORE INTO users (id, email, password_hash, display_name, role, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run(
+      user.id,
+      user.email,
+      hashPassword('auction2027'),
+      user.displayName,
+      user.role,
+      new Date().toISOString()
+    );
+  }
+
   async signInOrRegisterLocal(params: {
     email: string;
     password?: string;

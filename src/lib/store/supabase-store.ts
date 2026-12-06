@@ -4,6 +4,7 @@ import franchisesSeed from '@/data/ipl2027-franchises.json';
 import samplePlayersSeed from '@/data/sample-players.json';
 import { hashPassword, verifyPassword } from '../auth';
 import { DEFAULT_BID_BRACKETS, calculateNextMinBidLakhs, validateTeamBid } from '../auction-rules';
+import { getSupabaseSecretKey, getSupabaseUrl } from '../env';
 import type {
   ActiveRoomSummary,
   AuctionEventRecord,
@@ -31,10 +32,12 @@ import type {
 } from './interface';
 
 function getAdminClient(): SupabaseClient {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const url = getSupabaseUrl();
+  const serviceKey = getSupabaseSecretKey();
   if (!url || !serviceKey) {
-    throw new Error('Supabase environment variables are not configured');
+    throw new Error(
+      'Supabase server credentials are not configured. Set NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY (or SUPABASE_SECRET_KEY).'
+    );
   }
   return createClient(url, serviceKey, {
     auth: { persistSession: false, autoRefreshToken: false },
@@ -103,12 +106,17 @@ function mapSupabasePlayer(row: Record<string, unknown>): Player {
 }
 
 export class SupabaseAuctionStore implements AuctionStore {
+  async syncUser(user: UserSession): Promise<void> {
+    const db = getAdminClient();
+    await this.ensureUserRow(db, user);
+  }
+
   async signInOrRegisterLocal(): Promise<UserSession> {
     throw new Error('Use Supabase Auth client when Supabase mode is active');
   }
 
   private async ensureUserRow(db: SupabaseClient, user: UserSession): Promise<void> {
-    await db.from('users').upsert(
+    const { error } = await db.from('users').upsert(
       {
         id: user.id,
         email: user.email,
@@ -117,6 +125,9 @@ export class SupabaseAuctionStore implements AuctionStore {
       },
       { onConflict: 'id' }
     );
+    if (error) {
+      throw new Error(`Failed to persist user profile in Supabase: ${error.message}`);
+    }
   }
 
   async listPlayers(params: PlayerFilterParams): Promise<{ players: Player[]; total: number }> {

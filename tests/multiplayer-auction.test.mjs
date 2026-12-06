@@ -11,18 +11,22 @@ const TMP_DB = path.join(os.tmpdir(), `ipl-auction-test-${Date.now()}.db`);
 
 let serverProc;
 
-async function waitForServer(timeoutMs = 30000) {
+async function waitForUrl(url, timeoutMs = 30000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     try {
-      const res = await fetch(`${BASE}/api/auth/session`);
+      const res = await fetch(url);
       if (res.ok) return;
     } catch {
       // Wait
     }
     await new Promise((r) => setTimeout(r, 300));
   }
-  throw new Error('Timed out waiting for Next.js server');
+  throw new Error(`Timed out waiting for ${url}`);
+}
+
+async function waitForServer(timeoutMs = 30000) {
+  return waitForUrl(`${BASE}/api/auth/session`, timeoutMs);
 }
 
 class ClientAgent {
@@ -54,12 +58,27 @@ class ClientAgent {
 }
 
 test.before(async () => {
+  const localTestEnv = {
+    ...process.env,
+    SQLITE_DB_PATH: TMP_DB,
+    NEXT_PUBLIC_SUPABASE_URL: '',
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: '',
+    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: '',
+    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY: '',
+    SUPABASE_URL: '',
+    SUPABASE_ANON_KEY: '',
+    SUPABASE_PUBLISHABLE_KEY: '',
+    SUPABASE_PUBLISHABLE_DEFAULT_KEY: '',
+    SUPABASE_SERVICE_ROLE_KEY: '',
+    SUPABASE_SECRET_KEY: '',
+    SUPABASE_SECRET_DEFAULT_KEY: '',
+  };
   serverProc = spawn(
     process.execPath,
     [path.join(process.cwd(), 'node_modules', 'next', 'dist', 'bin', 'next'), 'start', '-p', String(PORT)],
     {
       cwd: process.cwd(),
-      env: { ...process.env, SQLITE_DB_PATH: TMP_DB },
+      env: localTestEnv,
       stdio: 'ignore',
     }
   );
@@ -88,7 +107,7 @@ test('10-team simultaneous IPL 2027 multiplayer auction, race-condition bidding,
     method: 'POST',
     body: JSON.stringify({ action: 'demo', email: 'host@iplarena.dev', displayName: 'Auctioneer Host' }),
   });
-  assert.equal(hostAuth.ok, true);
+  assert.equal(hostAuth.ok, true, `hostAuth failed (${hostAuth.status}): ${hostAuth.raw}`);
 
   await Promise.all(
     owners.map((o, idx) =>
@@ -444,10 +463,137 @@ test('10-team simultaneous IPL 2027 multiplayer auction, race-condition bidding,
   const ownerSessionAfterLeave = await owners[0].req('/api/auth/session');
   assert.equal(ownerSessionAfterLeave.data.activeRoom, null);
 
+  // Verify registered user & sign-in persistence in explicit local SQLite test mode
+  const regClient = new ClientAgent('RegisteredUser');
+  const regEmail = `manager-${Date.now()}@iplarena.dev`;
+  const regRes = await regClient.req('/api/auth/session', {
+    method: 'POST',
+    body: JSON.stringify({
+      action: 'register',
+      email: regEmail,
+      password: 'Password123!',
+      displayName: 'Coach Vikram',
+    }),
+  });
+  assert.equal(regRes.ok, true);
+  assert.equal(regRes.data.user.displayName, 'Coach Vikram');
+
+  const signInRes = await new ClientAgent('SignInUser').req('/api/auth/session', {
+    method: 'POST',
+    body: JSON.stringify({
+      action: 'signin',
+      email: regEmail,
+      password: 'Password123!',
+    }),
+  });
+  assert.equal(signInRes.ok, true);
+  assert.equal(signInRes.data.user.email, regEmail);
+
   // Host leaves -> room closes cleanly and clears remaining active room locks
   const hostCloseRes = await host.req(`/api/rooms/${roomCode}/leave`, { method: 'POST' });
   assert.equal(hostCloseRes.ok, true);
   assert.equal(hostCloseRes.data.closedRoom, true);
   const owner1SessionAfterClose = await owners[1].req('/api/auth/session');
   assert.equal(owner1SessionAfterClose.data.activeRoom, null);
+});
+
+test('production server never falls back to SQLite when Supabase env vars are missing', async () => {
+  const prodPort = 3457;
+  const prodBase = `http://127.0.0.1:${prodPort}`;
+  const cleanEnv = {
+    ...process.env,
+    NEXT_PUBLIC_SUPABASE_URL: '',
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: '',
+    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: '',
+    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY: '',
+    SUPABASE_URL: '',
+    SUPABASE_ANON_KEY: '',
+    SUPABASE_PUBLISHABLE_KEY: '',
+    SUPABASE_PUBLISHABLE_DEFAULT_KEY: '',
+    SUPABASE_SERVICE_ROLE_KEY: '',
+    SUPABASE_SECRET_KEY: '',
+    SUPABASE_SECRET_DEFAULT_KEY: '',
+  };
+  delete cleanEnv.SQLITE_DB_PATH;
+  delete cleanEnv.ENABLE_LOCAL_SQLITE;
+
+  const proc = spawn(
+    process.execPath,
+    [path.join(process.cwd(), 'node_modules', 'next', 'dist', 'bin', 'next'), 'start', '-p', String(prodPort)],
+    { cwd: process.cwd(), env: cleanEnv, stdio: 'ignore' }
+  );
+
+  try {
+    await waitForUrl(`${prodBase}/api/auth/session`);
+    const sess = await fetch(`${prodBase}/api/auth/session`).then((r) => r.json());
+    assert.equal(sess.storageMode, 'unconfigured');
+    assert.match(sess.configError || '', /Supabase/i);
+
+    const reg = await fetch(`${prodBase}/api/auth/session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'register', email: 'a@b.com', password: 'Password123!' }),
+    });
+    assert.equal(reg.status, 503);
+    const regJson = await reg.json();
+    assert.doesNotMatch(regJson.error || '', /unable to open database file/i);
+    assert.match(regJson.error || '', /Supabase/i);
+
+    const playersRes = await fetch(`${prodBase}/api/players`);
+    assert.equal(playersRes.status, 500);
+    const playersJson = await playersRes.json();
+    assert.doesNotMatch(playersJson.error || '', /unable to open database file/i);
+    assert.match(playersJson.error || '', /Supabase/i);
+  } finally {
+    if (!proc.killed) proc.kill();
+  }
+});
+
+test('production server detects modern Supabase publishable and secret keys without exposing secrets', async () => {
+  const supaPort = 3458;
+  const supaBase = `http://127.0.0.1:${supaPort}`;
+  const supaEnv = {
+    ...process.env,
+    VERCEL: '1',
+    NEXT_PUBLIC_SUPABASE_URL: 'https://example-project.supabase.co/rest/v1/',
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: '',
+    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_demo_public_key',
+    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY: '',
+    SUPABASE_URL: '',
+    SUPABASE_ANON_KEY: '',
+    SUPABASE_PUBLISHABLE_KEY: '',
+    SUPABASE_PUBLISHABLE_DEFAULT_KEY: '',
+    SUPABASE_SERVICE_ROLE_KEY: '',
+    SUPABASE_SECRET_KEY: 'sb_secret_super_secret_do_not_leak',
+    SUPABASE_SECRET_DEFAULT_KEY: '',
+  };
+  delete supaEnv.SQLITE_DB_PATH;
+  delete supaEnv.ENABLE_LOCAL_SQLITE;
+
+  const proc = spawn(
+    process.execPath,
+    [path.join(process.cwd(), 'node_modules', 'next', 'dist', 'bin', 'next'), 'start', '-p', String(supaPort)],
+    { cwd: process.cwd(), env: supaEnv, stdio: 'ignore' }
+  );
+
+  try {
+    await waitForUrl(`${supaBase}/api/auth/session`);
+    const rawText = await fetch(`${supaBase}/api/auth/session`).then((r) => r.text());
+    assert.ok(!rawText.includes('sb_secret_super_secret_do_not_leak'), 'Secret key must never be sent to client');
+    const sess = JSON.parse(rawText);
+    assert.equal(sess.storageMode, 'supabase');
+    assert.equal(sess.supabaseConfig?.url, 'https://example-project.supabase.co');
+    assert.equal(sess.supabaseConfig?.publishableKey, 'sb_publishable_demo_public_key');
+
+    const demoAttempt = await fetch(`${supaBase}/api/auth/session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'demo', email: 'host@iplarena.dev' }),
+    });
+    assert.equal(demoAttempt.status, 400);
+    const demoJson = await demoAttempt.json();
+    assert.match(demoJson.error || '', /disabled in Supabase production mode/i);
+  } finally {
+    if (!proc.killed) proc.kill();
+  }
 });

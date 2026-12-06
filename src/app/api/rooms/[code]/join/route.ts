@@ -24,7 +24,7 @@ export async function POST(
       customTeamColor?: string;
     };
 
-    const store = getAuctionStore();
+    const store = await getAuctionStore();
     const snapshot = await store.joinRoom({
       code,
       user,

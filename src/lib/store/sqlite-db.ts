@@ -1,9 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync as SqliteDatabaseSync } from 'node:sqlite';
 import playersSeed from '@/data/ipl2027-players.json';
 import { hashPassword } from '../auth';
+import { canUseLocalSqlite, isVercelRuntime } from '../env';
+
+type DatabaseSync = SqliteDatabaseSync;
 
 const globalForSqlite = globalThis as unknown as {
   __iplSqliteDb?: DatabaseSync;
@@ -15,6 +18,12 @@ function getDbPath(): string {
 }
 
 export function getSqliteDb(): DatabaseSync {
+  if (isVercelRuntime() || !canUseLocalSqlite()) {
+    throw new Error(
+      'SQLite database access is disabled in production and serverless environments. Configure Supabase environment variables instead.'
+    );
+  }
+
   const targetPath = getDbPath();
   if (globalForSqlite.__iplSqliteDb && globalForSqlite.__iplSqliteDbPath === targetPath) {
     return globalForSqlite.__iplSqliteDb;
@@ -25,7 +34,18 @@ export function getSqliteDb(): DatabaseSync {
     fs.mkdirSync(dir, { recursive: true });
   }
 
-  const db = new DatabaseSync(targetPath);
+  const getBuiltinModule = (
+    process as unknown as {
+      getBuiltinModule?: (id: string) => typeof import('node:sqlite') | undefined;
+    }
+  ).getBuiltinModule;
+  const sqliteModule = getBuiltinModule?.('node:sqlite');
+  if (!sqliteModule?.DatabaseSync) {
+    throw new Error(
+      'Local SQLite mode requires Node.js 22+ (`node:sqlite` unavailable in current runtime).'
+    );
+  }
+  const db = new sqliteModule.DatabaseSync(targetPath);
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA foreign_keys = ON;

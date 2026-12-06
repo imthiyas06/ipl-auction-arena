@@ -1,13 +1,21 @@
 'use client';
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { createSupabaseBrowserClient } from '@/lib/supabase/client';
+import {
+  createSupabaseBrowserClient,
+  getBrowserSupabaseConfig,
+  type SupabasePublicConfig,
+} from '@/lib/supabase/client';
 import type { ActiveRoomSummary, UserSession } from '@/lib/types';
+
+export type StorageMode = 'local' | 'supabase' | 'unconfigured';
 
 interface AuthContextValue {
   user: UserSession | null;
   activeRoom: ActiveRoomSummary | null;
-  storageMode: 'local' | 'supabase';
+  storageMode: StorageMode | null;
+  supabaseConfig: SupabasePublicConfig | null;
+  configError: string | null;
   loading: boolean;
   refreshSession: () => Promise<void>;
   leaveActiveRoom: (code: string) => Promise<void>;
@@ -22,50 +30,74 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+interface SessionPayload {
+  user: UserSession | null;
+  activeRoom: ActiveRoomSummary | null;
+  storageMode: StorageMode;
+  supabaseConfig?: SupabasePublicConfig | null;
+  configError?: string | null;
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const initialPublicConfig = getBrowserSupabaseConfig();
   const [user, setUser] = useState<UserSession | null>(null);
   const [activeRoom, setActiveRoom] = useState<ActiveRoomSummary | null>(null);
-  const [storageMode, setStorageMode] = useState<'local' | 'supabase'>('local');
+  const [storageMode, setStorageMode] = useState<StorageMode | null>(
+    initialPublicConfig ? 'supabase' : null
+  );
+  const [supabaseConfig, setSupabaseConfig] = useState<SupabasePublicConfig | null>(
+    initialPublicConfig
+  );
+  const [configError, setConfigError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+
+  const fetchSessionPayload = useCallback(async (): Promise<SessionPayload> => {
+    const res = await fetch('/api/auth/session', { cache: 'no-store' });
+    const data = (await res.json()) as SessionPayload;
+    if (!res.ok) {
+      throw new Error(data.configError || 'Failed to read session');
+    }
+    return data;
+  }, []);
 
   const refreshSession = useCallback(async () => {
     try {
-      const res = await fetch('/api/auth/session', { cache: 'no-store' });
-      const data = (await res.json()) as {
-        user: UserSession | null;
-        activeRoom: ActiveRoomSummary | null;
-        storageMode: 'local' | 'supabase';
-      };
+      const data = await fetchSessionPayload();
       setUser(data.user);
       setActiveRoom(data.activeRoom || null);
       setStorageMode(data.storageMode);
-    } catch {
+      if (data.supabaseConfig !== undefined) {
+        setSupabaseConfig(data.supabaseConfig);
+      }
+      setConfigError(data.configError || null);
+    } catch (err) {
       setUser(null);
       setActiveRoom(null);
+      setConfigError(err instanceof Error ? err.message : 'Session error');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [fetchSessionPayload]);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch('/api/auth/session', { cache: 'no-store' });
-        const data = (await res.json()) as {
-          user: UserSession | null;
-          activeRoom: ActiveRoomSummary | null;
-          storageMode: 'local' | 'supabase';
-        };
+        const data = await fetchSessionPayload();
         if (!cancelled) {
           setUser(data.user);
           setActiveRoom(data.activeRoom || null);
           setStorageMode(data.storageMode);
+          if (data.supabaseConfig !== undefined) {
+            setSupabaseConfig(data.supabaseConfig);
+          }
+          setConfigError(data.configError || null);
         }
-      } catch {
+      } catch (err) {
         if (!cancelled) {
           setUser(null);
           setActiveRoom(null);
+          setConfigError(err instanceof Error ? err.message : 'Session check failed');
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -74,7 +106,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [fetchSessionPayload]);
 
   const leaveActiveRoom = useCallback(
     async (code: string) => {
@@ -93,53 +125,110 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       password?: string;
       displayName?: string;
     }) => {
-      if (storageMode === 'supabase') {
-        const supabase = createSupabaseBrowserClient();
-        if (!supabase) throw new Error('Supabase client unavailable');
-        if (params.action === 'guest') {
-          const { error } = await supabase.auth.signInAnonymously({
-            options: { data: { display_name: params.displayName || 'Guest Manager' } },
-          });
-          if (error) {
-            // Fall back to server-signed guest session cookie so friends on phones can join
-            // immediately even if Supabase Anonymous Sign-Ins is disabled.
-            const guestRes = await fetch('/api/auth/session', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                action: 'guest',
-                displayName: params.displayName || 'Guest Manager',
-              }),
-            });
-            const guestData = (await guestRes.json()) as { user?: UserSession; error?: string };
-            if (!guestRes.ok || !guestData.user) {
-              throw new Error(guestData.error || error.message);
-            }
-            setUser(guestData.user);
-            await refreshSession();
-            return guestData.user;
-          }
-        } else if (params.action === 'register') {
-          const { error } = await supabase.auth.signUp({
-            email: params.email,
-            password: params.password || 'auction2027',
-            options: { data: { display_name: params.displayName || params.email.split('@')[0] } },
-          });
-          if (error) throw new Error(error.message);
-        } else {
-          const { error } = await supabase.auth.signInWithPassword({
-            email: params.email,
-            password: params.password || 'auction2027',
-          });
-          if (error) throw new Error(error.message);
+      let resolvedMode = storageMode;
+      let resolvedPublicConfig = supabaseConfig;
+
+      // Never submit authentication before knowing the server storage mode
+      if (!resolvedMode) {
+        const sessionData = await fetchSessionPayload();
+        resolvedMode = sessionData.storageMode;
+        resolvedPublicConfig = sessionData.supabaseConfig ?? resolvedPublicConfig;
+        setStorageMode(resolvedMode);
+        if (sessionData.supabaseConfig !== undefined) {
+          setSupabaseConfig(sessionData.supabaseConfig);
         }
-        await refreshSession();
-        const res = await fetch('/api/auth/session', { cache: 'no-store' });
-        const d = (await res.json()) as { user: UserSession | null };
-        if (!d.user) throw new Error('Check your email to confirm sign up, or try signing in');
-        return d.user;
+        setConfigError(sessionData.configError || null);
       }
 
+      if (resolvedMode === 'unconfigured') {
+        throw new Error(
+          configError ||
+            'Supabase configuration is missing in production. Add Supabase environment variables in Vercel and redeploy.'
+        );
+      }
+
+      if (resolvedMode === 'supabase') {
+        const supabase = createSupabaseBrowserClient(resolvedPublicConfig);
+
+        if (params.action === 'guest') {
+          if (supabase) {
+            const { error } = await supabase.auth.signInAnonymously({
+              options: { data: { display_name: params.displayName || 'Guest Manager' } },
+            });
+            if (!error) {
+              await refreshSession();
+              const check = await fetchSessionPayload();
+              if (check.user) return check.user;
+            }
+          }
+          // Fallback to server-signed guest session cookie (stored in Supabase public.users)
+          const guestRes = await fetch('/api/auth/session', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'guest',
+              displayName: params.displayName || 'Guest Manager',
+            }),
+          });
+          const guestData = (await guestRes.json()) as { user?: UserSession; error?: string };
+          if (!guestRes.ok || !guestData.user) {
+            throw new Error(guestData.error || 'Guest authentication failed');
+          }
+          setUser(guestData.user);
+          await refreshSession();
+          return guestData.user;
+        }
+
+        if (supabase) {
+          if (params.action === 'register') {
+            const { data, error } = await supabase.auth.signUp({
+              email: params.email.trim(),
+              password: params.password || '',
+              options: {
+                data: { display_name: params.displayName?.trim() || params.email.split('@')[0] },
+              },
+            });
+            if (error) throw new Error(error.message);
+            if (data.user && !data.session) {
+              throw new Error(
+                'Account created! Check your email to confirm your address (or disable Confirm Email in Supabase Auth settings), then sign in.'
+              );
+            }
+          } else {
+            const { error } = await supabase.auth.signInWithPassword({
+              email: params.email.trim(),
+              password: params.password || '',
+            });
+            if (error) throw new Error(error.message);
+          }
+
+          await refreshSession();
+          const check = await fetchSessionPayload();
+          if (!check.user) {
+            throw new Error('Could not establish Supabase session. Please try signing in again.');
+          }
+          return check.user;
+        }
+
+        // Server-mediated Supabase Auth if browser client did not receive NEXT_PUBLIC_* vars
+        const serverAuthRes = await fetch('/api/auth/session', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(params),
+        });
+        const serverAuthData = (await serverAuthRes.json()) as {
+          user?: UserSession;
+          error?: string;
+        };
+        if (!serverAuthRes.ok || !serverAuthData.user) {
+          throw new Error(serverAuthData.error || 'Supabase authentication failed');
+        }
+        setUser(serverAuthData.user);
+        await refreshSession();
+        return serverAuthData.user;
+      }
+
+      // Explicit local SQLite development mode only
       const payload =
         params.action === 'guest'
           ? {
@@ -162,23 +251,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       await refreshSession();
       return data.user;
     },
-    [refreshSession, storageMode]
+    [configError, fetchSessionPayload, refreshSession, storageMode, supabaseConfig]
   );
 
   const signOut = useCallback(async () => {
     if (storageMode === 'supabase') {
-      const supabase = createSupabaseBrowserClient();
-      await supabase?.auth.signOut();
-    } else {
-      await fetch('/api/auth/session', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'logout' }),
-      });
+      const supabase = createSupabaseBrowserClient(supabaseConfig);
+      await supabase?.auth.signOut().catch(() => {});
     }
+    await fetch('/api/auth/session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'logout' }),
+    }).catch(() => {});
     setUser(null);
     setActiveRoom(null);
-  }, [storageMode]);
+  }, [storageMode, supabaseConfig]);
 
   return (
     <AuthContext.Provider
@@ -186,6 +274,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         user,
         activeRoom,
         storageMode,
+        supabaseConfig,
+        configError,
         loading,
         refreshSession,
         leaveActiveRoom,

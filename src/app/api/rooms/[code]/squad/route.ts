@@ -18,7 +18,7 @@ export async function POST(
       squadIds: string[];
     };
 
-    const store = getAuctionStore();
+    const store = await getAuctionStore();
     const snapshot = await store.updatePlayingXi({
       code,
       actor: user,

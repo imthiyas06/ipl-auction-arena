@@ -20,7 +20,7 @@ export async function POST(
       teamId?: string | null;
     };
 
-    const store = getAuctionStore();
+    const store = await getAuctionStore();
     const snapshot = await store.manageParticipant({
       code,
       actor: user,

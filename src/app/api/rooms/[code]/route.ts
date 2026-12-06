@@ -9,7 +9,7 @@ export async function GET(
   try {
     const { code } = await context.params;
     const user = await getCurrentUser();
-    const store = getAuctionStore();
+    const store = await getAuctionStore();
     const snapshot = await store.getRoomSnapshot(code, user);
     if (!snapshot) {
       return NextResponse.json({ error: 'Auction room not found' }, { status: 404 });

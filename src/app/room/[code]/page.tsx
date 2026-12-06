@@ -38,7 +38,15 @@ function AuctionRoomInner({
   const { code } = use(params);
   const cleanCode = code.toUpperCase();
   const router = useRouter();
-  const { user, activeRoom, storageMode, loading: authLoading, leaveActiveRoom, refreshSession } = useAuth();
+  const {
+    user,
+    activeRoom,
+    storageMode,
+    supabaseConfig,
+    loading: authLoading,
+    leaveActiveRoom,
+    refreshSession,
+  } = useAuth();
 
   const [snapshot, setSnapshot] = useState<RoomSnapshot | null>(null);
   const [serverOffsetMs, setServerOffsetMs] = useState(0);
@@ -142,8 +150,11 @@ function AuctionRoomInner({
     if (!snapshotRoomId) return;
 
     if (storageMode === 'supabase') {
-      const supabase = createSupabaseBrowserClient();
-      if (supabase) {
+      const supabase = createSupabaseBrowserClient(supabaseConfig);
+      const isFallbackCookieUser = user?.authMode === 'local';
+      let channelCleanup: (() => void) | undefined;
+
+      if (supabase && !isFallbackCookieUser) {
         const channel = supabase
           .channel(`room-${snapshotRoomId}`)
           .on(
@@ -163,6 +174,11 @@ function AuctionRoomInner({
           )
           .on(
             'postgres_changes',
+            { event: '*', schema: 'public', table: 'auction_queue', filter: `room_id=eq.${snapshotRoomId}` },
+            () => fetchSnapshot()
+          )
+          .on(
+            'postgres_changes',
             { event: '*', schema: 'public', table: 'purchases', filter: `room_id=eq.${snapshotRoomId}` },
             () => fetchSnapshot()
           )
@@ -175,10 +191,32 @@ function AuctionRoomInner({
             setConnected(status === 'SUBSCRIBED');
           });
 
-        return () => {
+        channelCleanup = () => {
           supabase.removeChannel(channel);
         };
       }
+
+      // Polling fallback if running via signed guest cookie (auth.uid() = null for RLS Realtime)
+      // or before browser Supabase client config resolves
+      const pollInterval =
+        !supabase || isFallbackCookieUser
+          ? setInterval(() => {
+              fetchSnapshot();
+            }, 2500)
+          : null;
+
+      const onFocus = () => fetchSnapshot();
+      window.addEventListener('focus', onFocus);
+
+      return () => {
+        channelCleanup?.();
+        if (pollInterval) clearInterval(pollInterval);
+        window.removeEventListener('focus', onFocus);
+      };
+    }
+
+    if (storageMode !== 'local') {
+      return;
     }
 
     const es = new EventSource(`/api/rooms/${cleanCode}/events`);
@@ -197,7 +235,7 @@ function AuctionRoomInner({
       es.close();
       window.removeEventListener('focus', onFocus);
     };
-  }, [cleanCode, fetchSnapshot, snapshotRoomId, storageMode]);
+  }, [cleanCode, fetchSnapshot, snapshotRoomId, storageMode, supabaseConfig, user?.authMode]);
 
   // Host-driven optional Auto-Bid pulse when enabled
   useEffect(() => {
@@ -307,6 +345,7 @@ function AuctionRoomInner({
 
   const isHost = snapshot.room.hostId === user.id;
   const isMember = isHost || Boolean(snapshot.viewer.participant);
+  const isLiveSynced = connected || (storageMode === 'supabase' && user.authMode === 'local');
 
   if (!isMember) {
     return (
@@ -356,13 +395,13 @@ function AuctionRoomInner({
           <div className="flex flex-wrap items-center gap-2">
             <span
               className={`flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium ${
-                connected
+                isLiveSynced
                   ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
                   : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
               }`}
             >
               <Wifi className="h-3 w-3" />
-              {connected ? 'Live Sync' : 'Syncing'}
+              {isLiveSynced ? 'Live Sync' : 'Syncing'}
             </span>
             <button
               onClick={() => setShowInviteModal(true)}

@@ -23,14 +23,14 @@ A production-quality, real-time multiplayer IPL Player Auction Simulator built w
 
 ## Quick Start & Multi-Device LAN Mode (Phones / Laptops on Same Wi-Fi)
 
-Run immediately without external credentials using the built-in Node 22 SQLite + SSE real-time engine:
+To run locally using the built-in Node 22 SQLite + SSE engine without Supabase credentials, use the explicit local dev launcher (or set `ENABLE_LOCAL_SQLITE=true` in `.env.local`):
 
 ```bash
 npm install
-npm run dev
+npm run dev:local
 ```
 
-`npm run dev` binds to `0.0.0.0:3000`. Inside any room, the **Invite & QR Code** card automatically detects your LAN IPv4 address (for example `http://192.168.1.x:3000/join?code=XXXXXX`) instead of copying `localhost`, so phones and other laptops on the same Wi-Fi can scan the QR code or open the copied link directly. You can also paste any public/Cloudflare Tunnel/ngrok URL into the Invite card to update both the copied link and QR code.
+When `.env.local` has your Supabase credentials configured, run `npm run dev` to test directly against Supabase Cloud. Both scripts bind to `0.0.0.0:3000`. Inside any room, the **Invite & QR Code** card automatically detects your LAN IPv4 address (for example `http://192.168.1.x:3000/join?code=XXXXXX`) instead of copying `localhost`, so phones and other laptops on the same Wi-Fi can scan the QR code or open the copied link directly. You can also paste any public/Cloudflare Tunnel/ngrok URL into the Invite card to update both the copied link and QR code.
 
 ---
 
@@ -47,6 +47,7 @@ Running `npm run dev` on your own laptop only serves the site while your laptop 
    - `supabase/migrations/0002_rls_and_policies.sql` (Enables Row-Level Security & role-based policies)
    - `supabase/migrations/0003_atomic_auction_rpcs.sql` (Creates atomic `SELECT ... FOR UPDATE` PL/pgSQL RPCs for bidding, SOLD, UNSOLD, and Undo)
    - `supabase/migrations/0004_seed_ipl2027.sql` (Seeds the curated 250-player catalog: 16 Legends + 102 IPL 2027 Auction Stars + 132 Retained Stars)
+   - `supabase/migrations/0005_grants_and_api_privileges.sql` (Grants Data API privileges to `service_role`, `authenticated`, and `anon`)
 
 ### Option A: Deploy to Google Cloud Run (Docker)
 This repository includes a production multi-stage [Dockerfile](file:///d:/auction/Dockerfile) (`output: 'standalone'` when `DOCKER_BUILD=1`) configured for Google Cloud Run (`PORT=8080`, `HOSTNAME=0.0.0.0`).
@@ -72,12 +73,16 @@ gcloud run deploy ipl-auction-arena \
 
 ### Option B: Deploy to Vercel (Zero-Config Next.js Hosting)
 1. Push this repository to GitHub (never commit `.env.local`).
-2. Import the repo at [https://vercel.com/new](https://vercel.com/new).
-3. Add these Environment Variables in Vercel Project Settings:
+2. Import the repo at [https://vercel.com/new](https://vercel.com/new) and ensure **Node.js Version** is set to **22.x** in Project Settings.
+3. Add these Environment Variables in Vercel Project Settings (both legacy `ANON_KEY` / `SERVICE_ROLE_KEY` and Supabase's newer `PUBLISHABLE_KEY` / `SECRET_KEY` formats are supported):
    ```env
    NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
-   NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
-   SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
+   # Either legacy anon key OR modern publishable key:
+   NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-or-publishable-key
+   # Either legacy service_role key OR modern secret key (SERVER-ONLY):
+   SUPABASE_SERVICE_ROLE_KEY=your-service-role-or-secret-key
    AUTH_SESSION_SECRET=a-long-random-32-char-secret
+   NEXT_PUBLIC_SITE_URL=https://your-app.vercel.app
    ```
-4. Click **Deploy**. Your public `https://your-app.vercel.app` URL works from any laptop, phone, or tablet 24/7.
+   *(If you use `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` and `SUPABASE_SECRET_KEY` as variable names instead, those are detected automatically too.)*
+4. Click **Deploy** (without reusing stale build caches if adding `NEXT_PUBLIC_*` variables for the first time). Your public `https://your-app.vercel.app` URL works from any laptop, phone, or tablet 24/7.

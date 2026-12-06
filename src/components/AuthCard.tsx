@@ -17,7 +17,7 @@ const DEMO_ACCOUNTS = [
 ];
 
 export function AuthCard({ onSuccess, compact = false }: AuthCardProps) {
-  const { signInLocal, storageMode } = useAuth();
+  const { signInLocal, storageMode, configError, loading: authLoading } = useAuth();
   const [mode, setMode] = useState<'signin' | 'register'>('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -81,7 +81,11 @@ export function AuthCard({ onSuccess, compact = false }: AuthCardProps) {
           <p className="text-xs text-slate-400">
             {storageMode === 'supabase'
               ? 'Secured via Supabase Authentication'
-              : 'Local persistent session — ready for multiplayer testing'}
+              : storageMode === 'local'
+              ? 'Local SQLite development mode'
+              : storageMode === 'unconfigured'
+              ? 'Cloud configuration required'
+              : 'Connecting to authentication service...'}
           </p>
         </div>
         <div className="flex rounded-xl border border-slate-800 bg-slate-950 p-1 text-xs">
@@ -106,6 +110,12 @@ export function AuthCard({ onSuccess, compact = false }: AuthCardProps) {
         </div>
       </div>
 
+      {storageMode === 'unconfigured' && configError && (
+        <div className="mb-4 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+          {configError}
+        </div>
+      )}
+
       {error && (
         <div className="mb-4 rounded-xl border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-300">
           {error}
@@ -126,7 +136,7 @@ export function AuthCard({ onSuccess, compact = false }: AuthCardProps) {
           />
           <button
             type="submit"
-            disabled={busy}
+            disabled={busy || authLoading || storageMode === 'unconfigured'}
             className="shrink-0 rounded-xl bg-sky-500 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
           >
             Quick Enter
@@ -175,11 +185,17 @@ export function AuthCard({ onSuccess, compact = false }: AuthCardProps) {
         </div>
         <button
           type="submit"
-          disabled={busy}
+          disabled={busy || authLoading || storageMode === 'unconfigured'}
           className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-4 py-2.5 text-sm font-bold text-slate-950 transition hover:brightness-110 disabled:opacity-50"
         >
           {mode === 'signin' ? <ShieldCheck className="h-4 w-4" /> : <UserPlus className="h-4 w-4" />}
-          {busy ? 'Authenticating...' : mode === 'signin' ? 'Sign In' : 'Create Account'}
+          {authLoading
+            ? 'Checking backend...'
+            : busy
+            ? 'Authenticating...'
+            : mode === 'signin'
+            ? 'Sign In'
+            : 'Create Account'}
         </button>
       </form>
 

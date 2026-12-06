@@ -71,10 +71,20 @@ export function Navbar() {
             title={
               storageMode === 'supabase'
                 ? 'Connected to Supabase PostgreSQL & Realtime'
-                : 'Running in Local Persistent SQLite + SSE Mode'
+                : storageMode === 'local'
+                ? 'Running in Local Persistent SQLite + SSE Mode'
+                : storageMode === 'unconfigured'
+                ? 'Supabase configuration missing for cloud deployment'
+                : 'Connecting to backend...'
             }
           >
-            {storageMode === 'supabase' ? 'Supabase Live' : 'Local Engine'}
+            {storageMode === 'supabase'
+              ? 'Supabase Live'
+              : storageMode === 'local'
+              ? 'Local Engine'
+              : storageMode === 'unconfigured'
+              ? 'Setup Needed'
+              : 'Connecting...'}
           </span>
 
           {user ? (

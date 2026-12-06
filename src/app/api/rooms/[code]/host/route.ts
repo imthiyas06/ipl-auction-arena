@@ -21,7 +21,7 @@ export async function POST(
       queueId?: string;
     };
 
-    const store = getAuctionStore();
+    const store = await getAuctionStore();
     const snapshot = await store.hostAction({
       code,
       actor: user,

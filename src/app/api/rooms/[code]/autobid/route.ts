@@ -13,7 +13,7 @@ export async function POST(
       return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
     }
     const { code } = await context.params;
-    const store = getAuctionStore();
+    const store = await getAuctionStore();
     const snapshot = await store.triggerAutoBidIfEligible(code);
     if (snapshot) {
       publishRoomUpdate(code, 'auto_bid_placed');
